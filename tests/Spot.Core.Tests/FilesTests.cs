@@ -1,0 +1,85 @@
+using Spot.Core;
+using Spot.Core.Files;
+using Spot.Core.Providers;
+
+namespace Spot.Core.Tests;
+
+public sealed class FilesTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "spot-tests-" + Guid.NewGuid().ToString("N"));
+    private readonly FileIndex _index;
+
+    public FilesTests()
+    {
+        Directory.CreateDirectory(Path.Combine(_dir, "docs"));
+        Directory.CreateDirectory(Path.Combine(_dir, "node_modules", "x"));
+        File.WriteAllText(Path.Combine(_dir, "docs", "Relatorio Financeiro 2026.xlsx"), "x");
+        File.WriteAllText(Path.Combine(_dir, "docs", "notas.txt"), "x");
+        File.WriteAllText(Path.Combine(_dir, "node_modules", "x", "financeiro.js"), "x");
+        _index = new FileIndex(Path.Combine(_dir, "idx", "index.db"));
+    }
+
+    private void Scan() => new IndexService(_index, new[] { _dir }).ScanAll(CancellationToken.None);
+
+    [Fact]
+    public void ScanIndexesAndSkipsExcludedFolders()
+    {
+        Scan();
+        var names = _index.Search("financeiro").Select(f => f.Name).ToList();
+        Assert.Contains("Relatorio Financeiro 2026.xlsx", names);
+        Assert.DoesNotContain("financeiro.js", names);
+    }
+
+    [Fact]
+    public void SearchIsSubstringCaseInsensitive()
+    {
+        Scan();
+        Assert.Contains(_index.Search("FINANC"), f => f.Name.StartsWith("Relatorio"));
+        Assert.Contains(_index.Search("no"), f => f.Name == "notas.txt"); // < 3 letras: prefixo
+    }
+
+    [Fact]
+    public void RescanRemovesDeletedFiles()
+    {
+        Scan();
+        File.Delete(Path.Combine(_dir, "docs", "notas.txt"));
+        Thread.Sleep(5);
+        Scan();
+        Assert.DoesNotContain(_index.Search("notas"), f => f.Name == "notas.txt");
+    }
+
+    [Fact]
+    public void RemoveFolderRemovesChildren()
+    {
+        Scan();
+        _index.Remove(Path.Combine(_dir, "docs"));
+        Assert.Empty(_index.Search("notas"));
+    }
+
+    [Fact]
+    public async Task ProviderReturnsOpenPathResults()
+    {
+        Scan();
+        var l = new List<Result>();
+        await foreach (var r in new FilesProvider(_index).QueryAsync(new Query("relatorio", "relatorio", null), default)) l.Add(r);
+        var hit = Assert.Single(l);
+        Assert.Equal(ActionKind.OpenPath, hit.Action);
+        Assert.EndsWith("Relatorio Financeiro 2026.xlsx", hit.Target);
+    }
+
+    [Fact]
+    public void SpecialCharactersDoNotBreakQuery()
+    {
+        Scan();
+        _ = _index.Search("50%_off");
+        _ = _index.Search("a\"b c");
+        _ = _index.Search("it's");
+    }
+
+    public void Dispose()
+    {
+        _index.Dispose();
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        try { Directory.Delete(_dir, true); } catch { }
+    }
+}

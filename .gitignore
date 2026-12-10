@@ -1,0 +1,18 @@
+# build
+bin/
+obj/
+.vs/
+*.user
+TestResults/
+
+# empacotamento local (chaves e saidas)
+packaging/cert/
+packaging/out/
+packaging/stage/
+*.pfx
+
+# ferramentas locais
+/graft/
+/graphify-out/
+/.claude/
+/.ignore

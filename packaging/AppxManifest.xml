@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  IgnorableNamespaces="uap rescap desktop">
+
+  <!-- Publisher deve ser IGUAL ao Subject do certificado que assina o pacote (ver new-dev-cert.ps1). -->
+  <Identity Name="Spot.Launcher" Publisher="CN=Spot Dev" Version="1.0.0.0" ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>Spot</DisplayName>
+    <PublisherDisplayName>Spot Dev</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22621.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="pt-BR" />
+    <Resource Language="en-US" />
+  </Resources>
+
+  <Applications>
+    <Application Id="Spot" Executable="Spot.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Spot" Description="Launcher pessoal para Windows 11"
+        BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" />
+      <Extensions>
+        <!-- Inicializacao com o Windows; o usuario pode desligar em Configuracoes > Apps > Inicializacao. -->
+        <desktop:Extension Category="windows.startupTask" Executable="Spot.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="SpotStartup" Enabled="true" DisplayName="Spot" />
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>
