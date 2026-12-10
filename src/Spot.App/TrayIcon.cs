@@ -35,7 +35,7 @@ internal sealed class TrayIcon : IDisposable
         {
             cbSize = Marshal.SizeOf<NOTIFYICONDATA>(), hWnd = _hwnd, uID = 1,
             uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP, uCallbackMessage = WM_TRAY,
-            hIcon = LoadIcon(IntPtr.Zero, new IntPtr(32512) /* IDI_APPLICATION */), szTip = _tip,
+            hIcon = AppIcon(), szTip = _tip,
         };
         Shell_NotifyIcon(NIM_ADD, ref nid);
     }
@@ -73,6 +73,7 @@ internal sealed class TrayIcon : IDisposable
     {
         var nid = new NOTIFYICONDATA { cbSize = Marshal.SizeOf<NOTIFYICONDATA>(), hWnd = _hwnd, uID = 1 };
         Shell_NotifyIcon(NIM_DELETE, ref nid);
+        if (_icon != IntPtr.Zero) { DestroyIcon(_icon); _icon = IntPtr.Zero; }
         if (_hwnd != IntPtr.Zero) { RemoveClipboardFormatListener(_hwnd); DestroyWindow(_hwnd); }
     }
 
@@ -105,6 +106,18 @@ internal sealed class TrayIcon : IDisposable
     [DllImport("user32.dll")] private static extern bool DestroyWindow(IntPtr h);
     [DllImport("user32.dll")] private static extern IntPtr DefWindowProc(IntPtr h, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string s);
+    private IntPtr _icon;
+
+    /// <summary>Icone do proprio exe (ApplicationIcon); se falhar, o icone padrao do sistema.</summary>
+    private IntPtr AppIcon()
+    {
+        if (Environment.ProcessPath is { } exe && ExtractIconEx(exe, 0, IntPtr.Zero, out _icon, 1) > 0 && _icon != IntPtr.Zero) return _icon;
+        return LoadIcon(IntPtr.Zero, new IntPtr(32512) /* IDI_APPLICATION */);
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern uint ExtractIconEx(string file, int index, IntPtr large, out IntPtr small, uint count);
+    [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr h);
+
     [DllImport("user32.dll")] private static extern IntPtr LoadIcon(IntPtr inst, IntPtr name);
     [DllImport("user32.dll")] private static extern IntPtr CreatePopupMenu();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool AppendMenu(IntPtr m, uint flags, uint id, string text);

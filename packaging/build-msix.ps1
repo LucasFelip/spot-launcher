@@ -29,19 +29,7 @@ Copy-Item "$stage\Spot.pri" "$stage\resources.pri" -Force
 (Get-Content "$PSScriptRoot\AppxManifest.xml" -Raw) -replace 'Version="1\.0\.0\.0"', "Version=`"$Version`"" |
     Set-Content "$stage\AppxManifest.xml" -Encoding utf8
 New-Item -ItemType Directory -Force "$stage\Assets" | Out-Null
-Add-Type -AssemblyName System.Drawing
-foreach ($a in @(@("StoreLogo", 50), @("Square44x44Logo", 44), @("Square150x150Logo", 150))) {
-    $size = $a[1]
-    $bmp = New-Object System.Drawing.Bitmap $size, $size
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.SmoothingMode = "AntiAlias"; $g.TextRenderingHint = "AntiAliasGridFit"
-    $g.Clear([System.Drawing.Color]::FromArgb(255, 0, 103, 192))
-    $font = New-Object System.Drawing.Font("Segoe UI Variable Display", [single]($size * 0.55), [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
-    $fmt = New-Object System.Drawing.StringFormat; $fmt.Alignment = "Center"; $fmt.LineAlignment = "Center"
-    $g.DrawString("S", $font, [System.Drawing.Brushes]::White, (New-Object System.Drawing.RectangleF 0, 0, $size, $size), $fmt)
-    $bmp.Save("$stage\Assets\$($a[0]).png", [System.Drawing.Imaging.ImageFormat]::Png)
-    $g.Dispose(); $bmp.Dispose()
-}
+Copy-Item "$root\src\Spot.App\Assets\*.png" "$stage\Assets" -Force
 
 # 3) makeappx / signtool vem do pacote Microsoft.Windows.SDK.BuildTools (ja restaurado pelo projeto)
 $tools = Get-ChildItem "$env:USERPROFILE\.nuget\packages\microsoft.windows.sdk.buildtools" -Recurse -Filter makeappx.exe |

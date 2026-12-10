@@ -3,6 +3,7 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <ApplicationIcon>Assets\Spot.ico</ApplicationIcon>
     <RootNamespace>Spot.App</RootNamespace>
     <AssemblyName>Spot</AssemblyName>
     <Platforms>x64;ARM64</Platforms>
