@@ -1,0 +1,44 @@
+# Spot
+
+Launcher pessoal para Windows 11 (WinUI 3 / .NET 10). Abre com a tecla Win (ou Alt+Space) e busca apps, configurações,
+arquivos, OneDrive/SharePoint/Teams, calculadora, conversões, histórico da área de transferência e roda comandos
+(PowerShell, `cmd>` e `wsl>`) num painel embutido.
+
+A especificação está em [`docs/especificacao-tecnica.md`](docs/especificacao-tecnica.md).
+
+## Instalar
+
+1. Baixe os arquivos da [última release](../../releases/latest): `Spot.msix`, `Spot.cer` e `Install.ps1`.
+2. Num PowerShell **como administrador**, na pasta dos arquivos: `.\Install.ps1`
+
+O pacote é assinado com um certificado autoassinado (publicado junto na release). O `Install.ps1` confia nesse certificado
+**no seu computador** e instala o pacote; leia o script antes de rodar. Para remover: `Get-AppxPackage Spot.Launcher | Remove-AppxPackage`.
+
+## Atalhos
+
+| Tecla | Ação |
+| --- | --- |
+| Win (sozinha) / Alt+Space | abre e fecha |
+| Enter / Ctrl+Enter | ação principal / secundária |
+| Ctrl+K | painel de ações do item (abrir como administrador, abrir com…, fixar…) |
+| `>` · `cmd>` · `wsl>` | comando no PowerShell, cmd ou WSL |
+| `cb ` | histórico da área de transferência |
+
+## Configuração
+
+`%LOCALAPPDATA%\Spot\config.json` (criado na primeira execução): prefixos de terminal, pastas indexadas e o registro do app no Entra ID
+(`m365.clientId` / `m365.tenantId`) para a busca no Microsoft 365. Sem `clientId`, o M365 fica desligado.
+
+## Desenvolvimento
+
+```powershell
+dotnet test tests/Spot.Core.Tests --filter "Category!=Live"
+dotnet build src/Spot.App -c Debug -p:Platform=x64
+```
+
+Requer o SDK do .NET 10 e o Windows 11. O pacote MSIX local é gerado por `packaging/build-msix.ps1`.
+
+## Releases
+
+Uma tag `vX.Y.Z` dispara o workflow de release: compila, testa, empacota o MSIX x64, assina e publica na página de releases.
+A branch `main` é protegida: mudanças entram por pull request com o CI (`build`) verde.
