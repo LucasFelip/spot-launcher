@@ -18,6 +18,7 @@ public partial class App : Microsoft.UI.Xaml.Application
     private LocalStore? _store;
     private FileIndex? _fileIndex;
     private IndexService? _indexer;
+    private ExternalDriveService? _drives;
 
     public App() => InitializeComponent();
 
@@ -82,11 +83,17 @@ public partial class App : Microsoft.UI.Xaml.Application
 
         _indexer.ScanCompleted += () => dq.TryEnqueue(() => _window.RequestTrim());
         _indexer.Start();   // varredura inicial em segundo plano, prioridade baixa (RNF-05)
+        if (config.IndexExternalDrives)
+        {
+            _drives = new ExternalDriveService(new WindowsVolumeSource(), _fileIndex, _indexer, Path.Combine(data, "volumes.json"));
+            _drives.Start();
+        }
     }
 
     private void Shutdown()
     {
         _input?.Dispose();
+        _drives?.Dispose();
         _indexer?.Dispose();
         _apps?.Dispose();
         _fileIndex?.Dispose();
