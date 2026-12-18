@@ -9,8 +9,18 @@ public sealed class SpotConfig
     public PrefixSection TerminalPrefixes { get; set; } = new();
     public List<string> IndexRoots { get; set; } = new();
     public List<string> IndexExcludes { get; set; } = new();
-    /// <summary>Indexa pendrives e HDs/SSDs externos enquanto estiverem conectados.</summary>
+    /// <summary>Chave geral: indexa pendrives e HDs/SSDs externos enquanto estiverem conectados. Desligada, apaga o que ja foi indexado deles.</summary>
     public bool IndexExternalDrives { get; set; } = true;
+    /// <summary>Pendrives e cartoes de memoria.</summary>
+    public bool IndexRemovableDrives { get; set; } = true;
+    /// <summary>HDs e SSDs externos (o Windows os trata como discos fixos).</summary>
+    public bool IndexFixedDrives { get; set; } = true;
+    /// <summary>Volumes que nunca entram no indice, pelo numero de serie (ex.: "A1B2C3D4") ou pelo nome da unidade.</summary>
+    public List<string> IgnoredVolumes { get; set; } = new();
+    /// <summary>Esquece unidades desconectadas ha mais de N dias (0 = guardar para sempre).</summary>
+    public int OfflineRetentionDays { get; set; }
+    /// <summary>Mostra na busca os arquivos de unidades desconectadas.</summary>
+    public bool ShowOfflineResults { get; set; } = true;
 
     public sealed class M365Section
     {
@@ -34,6 +44,9 @@ public sealed class SpotConfig
         SpotConfig cfg;
         try { cfg = File.Exists(path) ? JsonSerializer.Deserialize<SpotConfig>(File.ReadAllText(path), Opts) ?? new() : new(); }
         catch (Exception ex) when (ex is IOException or JsonException) { cfg = new(); }
+
+        if (cfg.OfflineRetentionDays < 0) cfg.OfflineRetentionDays = 0;
+        cfg.IgnoredVolumes ??= new();
 
         var p = cfg.TerminalPrefixes;
         if (string.IsNullOrWhiteSpace(p.PowerShell)) p.PowerShell = ">";

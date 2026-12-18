@@ -41,6 +41,25 @@ public class ConfigTests : IDisposable
     }
 
     [Fact]
+    public void ExternalDriveSettingsHaveSafeDefaultsAndAreRead()
+    {
+        var d = SpotConfig.Load(Path.Combine(_dir, "nao-existe.json"));
+        Assert.True(d.IndexExternalDrives && d.IndexRemovableDrives && d.IndexFixedDrives && d.ShowOfflineResults);
+        Assert.Empty(d.IgnoredVolumes);
+        Assert.Equal(0, d.OfflineRetentionDays);
+
+        var c = SpotConfig.Load(Write("""
+            { "indexFixedDrives": false, "ignoredVolumes": ["A1B2C3D4", "Backup do Joao"],
+              "offlineRetentionDays": -5, "showOfflineResults": false }
+            """));
+        Assert.False(c.IndexFixedDrives);
+        Assert.True(c.IndexRemovableDrives);
+        Assert.Equal(new[] { "A1B2C3D4", "Backup do Joao" }, c.IgnoredVolumes);
+        Assert.Equal(0, c.OfflineRetentionDays);   // negativo vira "guardar para sempre"
+        Assert.False(c.ShowOfflineResults);
+    }
+
+    [Fact]
     public void CorruptFileGivesDefaults() => Assert.False(SpotConfig.Load(Write("{ nao e json")).M365.IsConfigured);
 
     [Fact]

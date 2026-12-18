@@ -164,6 +164,126 @@ public sealed class ExternalDrivesTests : IDisposable
         Assert.True(results.Single(r => r.Action == ActionKind.OpenPath).MatchScore > offline.MatchScore);
     }
 
+    private ExternalDriveService With(ExternalDriveOptions o) => new(_source, _index, _indexer, o);
+
+    [Fact]
+    public void IgnoredVolumeIsNeverIndexedByIdOrLabel()
+    {
+        var a = MakeDrive("ignA", "segredo-a.txt");
+        var b = MakeDrive("ignB", "segredo-b.txt");
+        var ok = MakeDrive("ignC", "segredo-c.txt");
+        _source.Volumes.Add(new VolumeEntry(a, "1111AAAA", "PEN-A"));
+        _source.Volumes.Add(new VolumeEntry(b, "2222BBBB", "Backup do Joao"));
+        _source.Volumes.Add(new VolumeEntry(ok, "3333CCCC", "PEN-C"));
+        With(new ExternalDriveOptions(Ignored: new[] { "1111aaaa", "backup do joao" })).Refresh();
+
+        Assert.True(WaitFor(() => _index.Search("segredo-c").Count == 1));
+        Assert.Empty(_index.Search("segredo-a"));
+        Assert.Empty(_index.Search("segredo-b"));
+        Assert.Equal(new[] { "3333CCCC" }, _index.GetVolumes().Select(v => v.Id));
+    }
+
+    [Fact]
+    public void IgnoringAnAlreadyKnownVolumeForgetsItsItems()
+    {
+        var root = MakeDrive("usbI", "fatura.txt");
+        _source.Volumes.Add(new VolumeEntry(root, "4444DDDD", "PEN"));
+        _drives.Refresh();
+        Assert.True(WaitFor(() => _index.Search("fatura").Count == 1));
+        _source.Volumes.Clear();
+        _drives.Refresh();   // agora offline
+        Assert.True(_index.Search("fatura").Single().Offline);
+
+        With(new ExternalDriveOptions(Ignored: new[] { "PEN" })).Refresh();   // o usuario passa a ignorar o nome
+
+        Assert.Empty(_index.Search("fatura"));
+        Assert.Empty(_index.GetVolumes());
+    }
+
+    [Fact]
+    public void KindToggleSkipsRemovableOrFixedDrives()
+    {
+        var pen = MakeDrive("kPen", "so-no-pen.txt");
+        var hd = MakeDrive("kHd", "so-no-hd.txt");
+        _source.Volumes.Add(new VolumeEntry(pen, "5555EEEE", "PEN", Removable: true));
+        _source.Volumes.Add(new VolumeEntry(hd, "6666FFFF", "HD", Removable: false));
+        With(new ExternalDriveOptions(Removable: false)).Refresh();
+
+        Assert.True(WaitFor(() => _index.Search("so-no-hd").Count == 1));
+        Assert.Empty(_index.Search("so-no-pen"));
+    }
+
+    [Fact]
+    public void DisablingAKindForgetsOfflineVolumesOfThatKind()
+    {
+        var pen = MakeDrive("kPen2", "pen-antigo.txt");
+        _source.Volumes.Add(new VolumeEntry(pen, "7777AAAA", "PEN", Removable: true));
+        _drives.Refresh();
+        Assert.True(WaitFor(() => _index.Search("pen-antigo").Count == 1));
+        _source.Volumes.Clear();
+        _drives.Refresh();
+
+        With(new ExternalDriveOptions(Removable: false)).Refresh();
+        Assert.Empty(_index.Search("pen-antigo"));
+    }
+
+    [Fact]
+    public void OfflineRetentionForgetsOnlyVolumesAbsentLongEnough()
+    {
+        var oldRoot = MakeDrive("rOld", "velho.txt");
+        var newRoot = MakeDrive("rNew", "recente.txt");
+        _source.Volumes.Add(new VolumeEntry(oldRoot, "8888AAAA", "VELHO"));
+        _source.Volumes.Add(new VolumeEntry(newRoot, "9999BBBB", "NOVO"));
+        _drives.Refresh();
+        Assert.True(WaitFor(() => _index.Search("velho").Count == 1 && _index.Search("recente").Count == 1));
+        _source.Volumes.Clear();
+        _drives.Refresh();
+        _index.BackdateOfflineSince("8888AAAA", DateTime.UtcNow.AddDays(-40));
+
+        With(new ExternalDriveOptions(OfflineRetentionDays: 30)).Refresh();
+
+        Assert.Empty(_index.Search("velho"));
+        Assert.Single(_index.Search("recente"));
+    }
+
+    [Fact]
+    public async Task ProviderCanHideOfflineResults()
+    {
+        var root = MakeDrive("usbJ", "escondido.txt");
+        _source.Volumes.Add(new VolumeEntry(root, "AAAA1111", "PEN"));
+        _drives.Refresh();
+        Assert.True(WaitFor(() => _index.Search("escondido").Count == 1));
+        _source.Volumes.Clear();
+        _drives.Refresh();
+
+        var hidden = new List<Result>();
+        await foreach (var r in new FilesProvider(_index, showOffline: false).QueryAsync(new Query("escondido", "escondido", null), CancellationToken.None))
+            hidden.Add(r);
+        Assert.Empty(hidden);
+    }
+
+    [Fact]
+    public void VolumesTableFromEarlierBuildIsMigrated()
+    {
+        var path = Path.Combine(_dir, "mid", "index.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using (var db = new SqliteConnection($"Data Source={path}"))
+        {
+            db.Open();
+            using var c = db.CreateCommand();
+            c.CommandText = """
+                CREATE TABLE volumes(id TEXT PRIMARY KEY, label TEXT NOT NULL, root TEXT NOT NULL, online INTEGER NOT NULL);
+                INSERT INTO volumes VALUES ('V1', 'PEN', 'E:', 0);
+                """;
+            c.ExecuteNonQuery();
+        }
+        SqliteConnection.ClearAllPools();
+        using var idx = new FileIndex(path);
+        var v = Assert.Single(idx.GetVolumes());
+        Assert.True(v.Removable);
+        Assert.Equal(default, v.OfflineSince);
+    }
+
     [Fact]
     public void RemovedRootDoesNotComeBackOnRescan()
     {
