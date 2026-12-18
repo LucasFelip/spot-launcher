@@ -1,4 +1,6 @@
+using Microsoft.Data.Sqlite;
 using Spot.Core.Files;
+using Spot.Core.Providers;
 
 namespace Spot.Core.Tests;
 
@@ -21,7 +23,7 @@ public sealed class ExternalDrivesTests : IDisposable
         Directory.CreateDirectory(_dir);
         _index = new FileIndex(Path.Combine(_dir, "idx", "index.db"));
         _indexer = new IndexService(_index, Array.Empty<string>());
-        _drives = new ExternalDriveService(_source, _index, _indexer, Path.Combine(_dir, "volumes.json"));
+        _drives = new ExternalDriveService(_source, _index, _indexer);
     }
 
     private string MakeDrive(string name, string file)
@@ -39,21 +41,43 @@ public sealed class ExternalDrivesTests : IDisposable
     }
 
     [Fact]
-    public void ConnectedDriveGetsIndexedAndDisconnectedOneIsDropped()
+    public void ConnectedDriveGetsIndexedAndDisconnectedOneBecomesOffline()
     {
         var root = MakeDrive("usbA", "fotos-viagem.txt");
         _source.Volumes.Add(new VolumeEntry(root, "AAAA0001", "PEN"));
         _drives.Refresh();
-        Assert.True(WaitFor(() => _index.Search("viagem").Count == 1));
+        Assert.True(WaitFor(() => _index.Search("viagem") is [{ Offline: false }]));
 
         _source.Volumes.Clear();
         _drives.Refresh();
-        Assert.Empty(_index.Search("viagem"));
+        var hit = Assert.Single(_index.Search("viagem"));
+        Assert.True(hit.Offline);
+        Assert.Equal("PEN", hit.VolumeLabel);
+        Assert.Equal(Path.Combine(root, "fotos-viagem.txt"), hit.Path);   // ultimo caminho conhecido
         Assert.DoesNotContain(root, _indexer.Roots, StringComparer.OrdinalIgnoreCase);
     }
 
     [Fact]
-    public void VolumeReturningWithAnotherLetterDropsOldPaths()
+    public void ReconnectingBringsItemsBackAndRescanDropsDeletedOnes()
+    {
+        var root = MakeDrive("usbB", "um.txt");
+        File.WriteAllText(Path.Combine(root, "dois.txt"), "x");
+        _source.Volumes.Add(new VolumeEntry(root, "EEEE0005", "PEN"));
+        _drives.Refresh();
+        Assert.True(WaitFor(() => _index.Search("dois").Count == 1));
+        _source.Volumes.Clear();
+        _drives.Refresh();
+
+        File.Delete(Path.Combine(root, "dois.txt"));   // apagado em outro computador
+        _source.Volumes.Add(new VolumeEntry(root, "EEEE0005", "PEN"));
+        _drives.Refresh();
+
+        Assert.True(WaitFor(() => _index.Search("dois").Count == 0));
+        Assert.Contains(_index.Search("um"), f => f.Name == "um.txt" && !f.Offline);
+    }
+
+    [Fact]
+    public void VolumeReturningWithAnotherLetterMovesItsItems()
     {
         var oldRoot = MakeDrive("letraE", "contrato.txt");
         _source.Volumes.Add(new VolumeEntry(oldRoot, "BBBB0002", "HD"));
@@ -68,10 +92,11 @@ public sealed class ExternalDrivesTests : IDisposable
         _drives.Refresh();
 
         Assert.True(WaitFor(() => _index.Search("contrato").Select(f => f.Path).SequenceEqual(new[] { Path.Combine(newRoot, "contrato.txt") })));
+        Assert.False(_index.Search("contrato")[0].Offline);
     }
 
     [Fact]
-    public void RegistryDropsGhostsWhenAnotherVolumeTakesTheLetter()
+    public void AnotherVolumeOnTheSameLetterDoesNotClobberTheOfflineOne()
     {
         var root = MakeDrive("letraG", "antigo.txt");
         _source.Volumes.Add(new VolumeEntry(root, "CCCC0003", "A"));
@@ -85,11 +110,58 @@ public sealed class ExternalDrivesTests : IDisposable
         File.WriteAllText(Path.Combine(root, "novo.txt"), "x");
         _source.Volumes.Clear();
         _source.Volumes.Add(new VolumeEntry(root, "DDDD0004", "B"));
-        var again = new ExternalDriveService(_source, _index, _indexer, Path.Combine(_dir, "volumes.json"));
+        var again = new ExternalDriveService(_source, _index, _indexer);
         again.Refresh();
 
-        Assert.Empty(_index.Search("antigo"));
-        Assert.True(WaitFor(() => _index.Search("novo").Count == 1));
+        Assert.True(WaitFor(() => _index.Search("novo") is [{ Offline: false }]));
+        var old = Assert.Single(_index.Search("antigo"));
+        Assert.True(old.Offline);
+        Assert.Equal("A", old.VolumeLabel);
+    }
+
+    [Fact]
+    public void OldDatabaseWithoutVolumeColumnIsMigrated()
+    {
+        var path = Path.Combine(_dir, "old", "index.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using (var db = new SqliteConnection($"Data Source={path}"))
+        {
+            db.Open();
+            using var c = db.CreateCommand();
+            c.CommandText = """
+                CREATE TABLE files(id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+                    is_dir INTEGER NOT NULL, mtime INTEGER NOT NULL, gen INTEGER NOT NULL);
+                INSERT INTO files(path, name, is_dir, mtime, gen) VALUES ('C:\x\antigo.txt', 'antigo.txt', 0, 0, 0);
+                """;
+            c.ExecuteNonQuery();
+        }
+        SqliteConnection.ClearAllPools();
+        using var idx = new FileIndex(path);
+        Assert.Equal(1, idx.Count());
+        idx.Upsert(new[] { new IndexedFile(@"D:\y\novo.txt", "novo.txt", false, 0, "V1") }, 1);
+        Assert.Equal(2, idx.Count());
+    }
+
+    [Fact]
+    public async Task ProviderShowsOfflineResultBelowOnlineOnesAndCopiesPath()
+    {
+        var root = MakeDrive("usbP", "planilha-custos.txt");
+        File.WriteAllText(Path.Combine(_dir, "planilha-custos-local.txt"), "x");
+        _index.Upsert(new[] { new IndexedFile(Path.Combine(_dir, "planilha-custos-local.txt"), "planilha-custos-local.txt", false, 0) }, 1);
+        _source.Volumes.Add(new VolumeEntry(root, "FFFF0006", "BACKUP"));
+        _drives.Refresh();
+        Assert.True(WaitFor(() => _index.Search("custos").Count == 2));
+        _source.Volumes.Clear();
+        _drives.Refresh();
+
+        var results = new List<Result>();
+        await foreach (var r in new FilesProvider(_index).QueryAsync(new Query("planilha-custos", "planilha-custos", null), CancellationToken.None))
+            results.Add(r);
+
+        var offline = Assert.Single(results, r => r.Action == ActionKind.CopyText);
+        Assert.Contains("BACKUP (desconectada)", offline.Subtitle);
+        Assert.Equal(Path.Combine(root, "planilha-custos.txt"), offline.Target);
+        Assert.True(results.Single(r => r.Action == ActionKind.OpenPath).MatchScore > offline.MatchScore);
     }
 
     [Fact]
@@ -107,6 +179,7 @@ public sealed class ExternalDrivesTests : IDisposable
     public void Dispose()
     {
         _drives.Dispose(); _indexer.Dispose(); _index.Dispose();
+        SqliteConnection.ClearAllPools();
         try { Directory.Delete(_dir, true); } catch (IOException) { }
     }
 }

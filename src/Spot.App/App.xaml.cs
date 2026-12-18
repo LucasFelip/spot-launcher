@@ -85,7 +85,7 @@ public partial class App : Microsoft.UI.Xaml.Application
         _indexer.Start();   // varredura inicial em segundo plano, prioridade baixa (RNF-05)
         if (config.IndexExternalDrives)
         {
-            _drives = new ExternalDriveService(new WindowsVolumeSource(), _fileIndex, _indexer, Path.Combine(data, "volumes.json"));
+            _drives = new ExternalDriveService(new WindowsVolumeSource(), _fileIndex, _indexer);
             _drives.Start();
         }
     }
