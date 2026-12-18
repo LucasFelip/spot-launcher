@@ -7,7 +7,8 @@ namespace Spot.Core.Providers;
 public sealed class FilesProvider : IResultProvider
 {
     private readonly FileIndex _index;
-    public FilesProvider(FileIndex index) { _index = index; }
+    private readonly bool _showOffline;
+    public FilesProvider(FileIndex index, bool showOffline = true) { _index = index; _showOffline = showOffline; }
 
     public string Id => "files";
     public string? Prefix => null;
@@ -24,6 +25,7 @@ public sealed class FilesProvider : IResultProvider
             if (s < 40) continue;
             if (f.Offline)
             {
+                if (!_showOffline) continue;
                 // unidade desconectada: Enter copia o ultimo caminho conhecido; fica abaixo dos itens disponiveis
                 yield return new Result("file:" + f.Path, f.Name,
                     $"{f.VolumeLabel ?? "Unidade externa"} (desconectada) · {Path.GetDirectoryName(f.Path)}",

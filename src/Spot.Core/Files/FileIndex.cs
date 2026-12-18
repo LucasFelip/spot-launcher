@@ -9,7 +9,9 @@ namespace Spot.Core.Files;
 public sealed record IndexedFile(string Path, string Name, bool IsDirectory, long ModifiedTicks,
     string? VolumeId = null, string? VolumeLabel = null, bool Offline = false);
 
-public sealed record VolumeRecord(string Id, string Label, string Root, bool Online);
+/// <param name="Removable">pendrive/cartao (true) ou disco fixo externo (false).</param>
+/// <param name="OfflineSince">quando saiu (UTC); <c>default</c> se esta conectada ou e anterior ao registro da data.</param>
+public sealed record VolumeRecord(string Id, string Label, string Root, bool Online, bool Removable = true, DateTime OfflineSince = default);
 
 /// <summary>Indice de arquivos em SQLite com FTS5 (tokenizador trigram). Um writer por vez (lock interno).</summary>
 public sealed class FileIndex : IDisposable
@@ -41,6 +43,8 @@ public sealed class FileIndex : IDisposable
         // bancos criados antes das unidades externas nao tem a coluna
         if (Scalar("SELECT COUNT(*) FROM pragma_table_info('files') WHERE name='volume'") is 0L)
             Exec("ALTER TABLE files ADD COLUMN volume TEXT");
+        if (Scalar("SELECT COUNT(*) FROM pragma_table_info('volumes') WHERE name='removable'") is 0L)
+            Exec("ALTER TABLE volumes ADD COLUMN removable INTEGER NOT NULL DEFAULT 1; ALTER TABLE volumes ADD COLUMN offline_since INTEGER NOT NULL DEFAULT 0;");
         Exec("CREATE INDEX IF NOT EXISTS files_volume ON files(volume)");
     }
 
@@ -163,10 +167,15 @@ public sealed class FileIndex : IDisposable
         lock (_gate)
         {
             using var cmd = _db.CreateCommand();
-            cmd.CommandText = "SELECT id, label, root, online FROM volumes";
+            cmd.CommandText = "SELECT id, label, root, online, removable, offline_since FROM volumes";
             var list = new List<VolumeRecord>();
             using var r = cmd.ExecuteReader();
-            while (r.Read()) list.Add(new VolumeRecord(r.GetString(0), r.GetString(1), r.GetString(2), r.GetInt64(3) == 1));
+            while (r.Read())
+            {
+                var since = r.GetInt64(5);
+                list.Add(new VolumeRecord(r.GetString(0), r.GetString(1), r.GetString(2), r.GetInt64(3) == 1, r.GetInt64(4) == 1,
+                    since > 0 ? new DateTime(since, DateTimeKind.Utc) : default));
+            }
             return list;
         }
     }
@@ -182,13 +191,41 @@ public sealed class FileIndex : IDisposable
             using var tx = _db.BeginTransaction();
             Run(tx, @"UPDATE files SET path = $off || substr(path, $len + 1) WHERE volume=$v AND path LIKE $like ESCAPE '\'",
                 ("$off", OfflinePrefix(volumeId)), ("$len", root.Length), ("$v", volumeId), ("$like", EscapeLike(root) + "%"));
-            Run(tx, "UPDATE volumes SET online=0 WHERE id=$v", ("$v", volumeId));
+            Run(tx, "UPDATE volumes SET online=0, offline_since=$t WHERE id=$v", ("$v", volumeId), ("$t", DateTime.UtcNow.Ticks));
             tx.Commit();
         }
     }
 
+    /// <summary>Apaga a unidade e todos os seus itens (ignorada, desligada na configuracao ou ausente ha tempo demais).</summary>
+    public void ForgetVolume(string volumeId)
+    {
+        lock (_gate)
+        {
+            using var tx = _db.BeginTransaction();
+            Run(tx, "DELETE FROM files WHERE volume=$v", ("$v", volumeId));
+            Run(tx, "DELETE FROM volumes WHERE id=$v", ("$v", volumeId));
+            tx.Commit();
+        }
+    }
+
+    /// <summary>So para testes: simula uma unidade que saiu ha mais tempo.</summary>
+    internal void BackdateOfflineSince(string volumeId, DateTime utc)
+    {
+        lock (_gate)
+        {
+            using var tx = _db.BeginTransaction();
+            Run(tx, "UPDATE volumes SET offline_since=$t WHERE id=$v", ("$t", utc.Ticks), ("$v", volumeId));
+            tx.Commit();
+        }
+    }
+
+    public void ForgetAllVolumes()
+    {
+        foreach (var v in GetVolumes()) ForgetVolume(v.Id);
+    }
+
     /// <summary>A unidade chegou em <paramref name="root"/> (a letra pode ser outra): traz os itens de volta para ela.</summary>
-    public void SetVolumeOnline(string volumeId, string root, string label)
+    public void SetVolumeOnline(string volumeId, string root, string label, bool removable = true)
     {
         lock (_gate)
         {
@@ -202,8 +239,8 @@ public sealed class FileIndex : IDisposable
                 ("$like", EscapeLike(root) + "%"), ("$v", volumeId));
             Run(tx, @"UPDATE files SET path = $root || substr(path, $len + 1) WHERE volume=$v AND path LIKE $offLike ESCAPE '\'",
                 ("$root", root), ("$len", off.Length), ("$v", volumeId), ("$offLike", EscapeLike(off) + "%"));
-            Run(tx, "INSERT OR REPLACE INTO volumes(id, label, root, online) VALUES ($v, $l, $r, 1)",
-                ("$v", volumeId), ("$l", label), ("$r", root));
+            Run(tx, "INSERT OR REPLACE INTO volumes(id, label, root, online, removable, offline_since) VALUES ($v, $l, $r, 1, $k, 0)",
+                ("$v", volumeId), ("$l", label), ("$r", root), ("$k", removable ? 1 : 0));
             tx.Commit();
         }
     }

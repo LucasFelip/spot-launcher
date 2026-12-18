@@ -31,10 +31,21 @@ O pacote é assinado com um certificado autoassinado (publicado junto na release
 
 ### Unidades externas
 
-Pendrives e discos externos são indexados enquanto estiverem conectados (`indexExternalDrives`, ligado por padrão; use `false` para desligar).
-O Spot confere as unidades a cada 5 s e varre a nova em segundo plano. Ao desconectar, os arquivos continuam na busca como
-resultados **offline** ("NOME (desconectada)", abaixo dos disponíveis); Enter copia o último caminho conhecido. Cada volume é
-reconhecido pelo número de série, então mudar a letra da unidade não deixa resultados antigos nem perde o que já foi indexado.
+Pendrives e discos externos são indexados enquanto estiverem conectados. O Spot confere as unidades a cada 5 s e varre a nova em
+segundo plano. Ao desconectar, os arquivos continuam na busca como resultados **offline** ("NOME (desconectada)", abaixo dos
+disponíveis); Enter copia o último caminho conhecido. Cada volume é reconhecido pelo número de série, então mudar a letra da
+unidade não deixa resultados antigos nem perde o que já foi indexado.
+
+Opções em `config.json` (todas opcionais):
+
+| Opção | Padrão | O que faz |
+| --- | --- | --- |
+| `indexExternalDrives` | `true` | chave geral; desligada, apaga do índice o que já foi indexado de unidades externas |
+| `indexRemovableDrives` | `true` | pendrives e cartões de memória |
+| `indexFixedDrives` | `true` | HDs e SSDs externos (o Windows os trata como discos fixos) |
+| `ignoredVolumes` | `[]` | volumes que nunca entram: número de série (ex.: `"A1B2C3D4"`) ou nome da unidade; o que já havia dele é apagado |
+| `offlineRetentionDays` | `0` | esquece unidades desconectadas há mais de N dias (`0` = guardar para sempre) |
+| `showOfflineResults` | `true` | mostra na busca os arquivos de unidades desconectadas |
 
 ## Desenvolvimento
 

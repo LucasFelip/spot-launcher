@@ -59,7 +59,7 @@ public partial class App : Microsoft.UI.Xaml.Application
             {
                 _apps, new SettingsProvider(), new CalculatorProvider(),
                 new ConversionProvider(new PtaxRateSource(Path.Combine(data, "ptax-cache.json"))),
-                new FilesProvider(_fileIndex), new SystemCommandsProvider(), new WebSearchProvider(),
+                new FilesProvider(_fileIndex, config.ShowOfflineResults), new SystemCommandsProvider(), new WebSearchProvider(),
                 new ClipboardProvider(_store),
                 graph,
                 new TerminalProvider(_store, TerminalShell.PowerShell, config.TerminalPrefixes.PowerShell),
@@ -85,9 +85,12 @@ public partial class App : Microsoft.UI.Xaml.Application
         _indexer.Start();   // varredura inicial em segundo plano, prioridade baixa (RNF-05)
         if (config.IndexExternalDrives)
         {
-            _drives = new ExternalDriveService(new WindowsVolumeSource(), _fileIndex, _indexer);
+            var driveOptions = new ExternalDriveOptions(config.IndexRemovableDrives, config.IndexFixedDrives,
+                config.IgnoredVolumes, config.OfflineRetentionDays);
+            _drives = new ExternalDriveService(new WindowsVolumeSource(), _fileIndex, _indexer, driveOptions);
             _drives.Start();
         }
+        else _fileIndex.ForgetAllVolumes();   // desligado na configuracao: nao deixa itens de unidades antigas na busca
     }
 
     private void Shutdown()
