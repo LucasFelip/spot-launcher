@@ -1,7 +1,7 @@
 # Spot
 
 Launcher pessoal para Windows 11 (WinUI 3 / .NET 10). Abre com a tecla Win (ou Alt+Space) e busca apps, configurações,
-arquivos, OneDrive/SharePoint/Teams, calculadora, conversões, histórico da área de transferência e roda comandos
+arquivos (inclusive em pendrives e HDs/SSDs externos conectados), OneDrive/SharePoint/Teams, calculadora, conversões, histórico da área de transferência e roda comandos
 (PowerShell, `cmd>` e `wsl>`) num painel embutido.
 
 A especificação está em [`docs/especificacao-tecnica.md`](docs/especificacao-tecnica.md).
@@ -28,6 +28,12 @@ O pacote é assinado com um certificado autoassinado (publicado junto na release
 
 `%LOCALAPPDATA%\Spot\config.json` (criado na primeira execução): prefixos de terminal, pastas indexadas e o registro do app no Entra ID
 (`m365.clientId` / `m365.tenantId`) para a busca no Microsoft 365. Sem `clientId`, o M365 fica desligado.
+
+### Unidades externas
+
+Pendrives e discos externos são indexados enquanto estiverem conectados (`indexExternalDrives`, ligado por padrão; use `false` para desligar).
+O Spot confere as unidades a cada 5 s, varre a nova em segundo plano e remove os itens dela do índice ao desconectar. Cada volume é
+reconhecido pelo número de série (`%LOCALAPPDATA%\Spot\volumes.json`), então mudar a letra da unidade não deixa resultados antigos.
 
 ## Desenvolvimento
 

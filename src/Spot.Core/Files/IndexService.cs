@@ -9,13 +9,17 @@ public sealed class IndexService : IDisposable
     public static readonly string[] DefaultExcludes = { "node_modules", ".git", "bin", "obj", "$RECYCLE.BIN", "System Volume Information", "AppData" };
 
     private readonly FileIndex _index;
-    private readonly IReadOnlyList<string> _roots;
+    private readonly Dictionary<string, RootState> _roots = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _rootsGate = new();
     private readonly HashSet<string> _excludes;
     private readonly Func<bool> _shouldPause;
-    private readonly List<FileSystemWatcher> _watchers = new();
     private readonly CancellationTokenSource _cts = new();
     private Timer? _rescan;
     private long _generation;
+    private sealed record RootState(CancellationTokenSource Cts)
+    {
+        public FileSystemWatcher? Watcher { get; set; }
+    }
     public bool Scanning { get; private set; }
     /// <summary>Terminou uma varredura completa (o app aproveita para devolver memoria ao sistema).</summary>
     public event Action? ScanCompleted;
@@ -23,7 +27,8 @@ public sealed class IndexService : IDisposable
     public IndexService(FileIndex index, IEnumerable<string> roots, IEnumerable<string>? excludes = null, Func<bool>? shouldPause = null)
     {
         _index = index;
-        _roots = roots.Where(Directory.Exists).Select(r => Path.GetFullPath(r)).ToList();
+        foreach (var r in roots.Where(Directory.Exists).Select(r => Path.GetFullPath(r)))
+            _roots[r] = new RootState(CancellationTokenSource.CreateLinkedTokenSource(_cts.Token));
         _excludes = new HashSet<string>(excludes ?? DefaultExcludes, StringComparer.OrdinalIgnoreCase);
         _shouldPause = shouldPause ?? (() => false);
     }
@@ -44,10 +49,13 @@ public sealed class IndexService : IDisposable
         try
         {
             var gen = ++_generation;
-            foreach (var root in _roots)
+            KeyValuePair<string, RootState>[] snapshot;
+            lock (_rootsGate) snapshot = _roots.ToArray();
+            foreach (var (root, state) in snapshot)
             {
                 ct.ThrowIfCancellationRequested();
-                ScanRoot(root, gen, ct);
+                try { ScanRoot(root, gen, CancellationTokenSource.CreateLinkedTokenSource(ct, state.Cts.Token).Token); }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }   // so esta raiz foi removida
             }
         }
         catch (OperationCanceledException) { return; }
@@ -86,20 +94,66 @@ public sealed class IndexService : IDisposable
 
     private void StartWatchers()
     {
-        foreach (var root in _roots)
+        KeyValuePair<string, RootState>[] snapshot;
+        lock (_rootsGate) snapshot = _roots.ToArray();
+        foreach (var (root, state) in snapshot) StartWatcher(root, state);
+    }
+
+    private void StartWatcher(string root, RootState state)
+    {
+        try
         {
-            try
+            var w = new FileSystemWatcher(root) { IncludeSubdirectories = true, InternalBufferSize = 64 * 1024,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite };
+            w.Created += (_, e) => Touch(e.FullPath);
+            w.Changed += (_, e) => Touch(e.FullPath);
+            w.Deleted += (_, e) => _index.Remove(e.FullPath);
+            w.Renamed += (_, e) => { _index.Remove(e.OldFullPath); Touch(e.FullPath); };
+            w.EnableRaisingEvents = true;
+            lock (_rootsGate)
             {
-                var w = new FileSystemWatcher(root) { IncludeSubdirectories = true, InternalBufferSize = 64 * 1024,
-                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite };
-                w.Created += (_, e) => Touch(e.FullPath);
-                w.Changed += (_, e) => Touch(e.FullPath);
-                w.Deleted += (_, e) => _index.Remove(e.FullPath);
-                w.Renamed += (_, e) => { _index.Remove(e.OldFullPath); Touch(e.FullPath); };
-                w.EnableRaisingEvents = true;
-                _watchers.Add(w);
+                if (state.Cts.IsCancellationRequested) { w.Dispose(); return; }   // raiz removida durante a criacao
+                state.Watcher = w;
             }
-            catch (Exception ex) when (ex is IOException or ArgumentException) { }
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException) { }
+    }
+
+    /// <summary>Raizes em uso (as configuradas mais as unidades externas adicionadas em execucao).</summary>
+    public IReadOnlyList<string> Roots { get { lock (_rootsGate) return _roots.Keys.ToList(); } }
+
+    /// <summary>Passa a indexar uma raiz nova (ex.: unidade que acabou de ser conectada): varredura em segundo plano e watcher.</summary>
+    public void AddRoot(string root)
+    {
+        root = Path.GetFullPath(root);
+        RootState state;
+        lock (_rootsGate)
+        {
+            if (_roots.ContainsKey(root) || _cts.IsCancellationRequested) return;
+            state = new RootState(CancellationTokenSource.CreateLinkedTokenSource(_cts.Token));
+            _roots[root] = state;
+        }
+        var t = new Thread(() =>
+        {
+            try { ScanRoot(root, Interlocked.Increment(ref _generation), state.Cts.Token); }
+            catch (OperationCanceledException) { return; }
+            if (!state.Cts.IsCancellationRequested) StartWatcher(root, state);
+            ScanCompleted?.Invoke();
+        }) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "Spot.IndexScan." + root };
+        t.Start();
+    }
+
+    /// <summary>Para de observar uma raiz (cancela varredura e watcher). Nao mexe nos itens ja indexados.</summary>
+    public void RemoveRoot(string root)
+    {
+        root = Path.GetFullPath(root);
+        RootState? state;
+        lock (_rootsGate)
+        {
+            if (!_roots.Remove(root, out state)) return;
+            state.Watcher?.Dispose();
+            state.Watcher = null;
+            state.Cts.Cancel();
         }
     }
 
@@ -121,6 +175,6 @@ public sealed class IndexService : IDisposable
     public void Dispose()
     {
         _cts.Cancel(); _rescan?.Dispose();
-        foreach (var w in _watchers) w.Dispose();
+        lock (_rootsGate) foreach (var st in _roots.Values) st.Watcher?.Dispose();
     }
 }

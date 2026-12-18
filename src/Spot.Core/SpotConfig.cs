@@ -9,6 +9,8 @@ public sealed class SpotConfig
     public PrefixSection TerminalPrefixes { get; set; } = new();
     public List<string> IndexRoots { get; set; } = new();
     public List<string> IndexExcludes { get; set; } = new();
+    /// <summary>Indexa pendrives e HDs/SSDs externos enquanto estiverem conectados.</summary>
+    public bool IndexExternalDrives { get; set; } = true;
 
     public sealed class M365Section
     {
