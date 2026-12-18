@@ -2,7 +2,14 @@ using Microsoft.Data.Sqlite;
 
 namespace Spot.Core.Files;
 
-public sealed record IndexedFile(string Path, string Name, bool IsDirectory, long ModifiedTicks);
+/// <summary>
+/// <paramref name="VolumeId"/> marca itens de unidades externas. <paramref name="Offline"/> = a unidade nao esta conectada;
+/// nesse caso <paramref name="Path"/> e o ultimo caminho conhecido (so para exibir/copiar).
+/// </summary>
+public sealed record IndexedFile(string Path, string Name, bool IsDirectory, long ModifiedTicks,
+    string? VolumeId = null, string? VolumeLabel = null, bool Offline = false);
+
+public sealed record VolumeRecord(string Id, string Label, string Root, bool Online);
 
 /// <summary>Indice de arquivos em SQLite com FTS5 (tokenizador trigram). Um writer por vez (lock interno).</summary>
 public sealed class FileIndex : IDisposable
@@ -19,7 +26,7 @@ public sealed class FileIndex : IDisposable
         Exec("""
             CREATE TABLE IF NOT EXISTS files(
                 id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
-                is_dir INTEGER NOT NULL, mtime INTEGER NOT NULL, gen INTEGER NOT NULL);
+                is_dir INTEGER NOT NULL, mtime INTEGER NOT NULL, gen INTEGER NOT NULL, volume TEXT);
             CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(name, content='files', content_rowid='id', tokenize='trigram');
             CREATE TRIGGER IF NOT EXISTS files_ai AFTER INSERT ON files BEGIN
                 INSERT INTO files_fts(rowid, name) VALUES (new.id, new.name); END;
@@ -28,8 +35,19 @@ public sealed class FileIndex : IDisposable
             CREATE TRIGGER IF NOT EXISTS files_au AFTER UPDATE ON files BEGIN
                 INSERT INTO files_fts(files_fts, rowid, name) VALUES ('delete', old.id, old.name);
                 INSERT INTO files_fts(rowid, name) VALUES (new.id, new.name); END;
+            CREATE TABLE IF NOT EXISTS volumes(
+                id TEXT PRIMARY KEY, label TEXT NOT NULL, root TEXT NOT NULL, online INTEGER NOT NULL);
             """);
+        // bancos criados antes das unidades externas nao tem a coluna
+        if (Scalar("SELECT COUNT(*) FROM pragma_table_info('files') WHERE name='volume'") is 0L)
+            Exec("ALTER TABLE files ADD COLUMN volume TEXT");
+        Exec("CREATE INDEX IF NOT EXISTS files_volume ON files(volume)");
     }
+
+    // itens de uma unidade desconectada ficam sob "~offline\<id>\<relativo>", fora de qualquer letra de unidade
+    private const string OfflineMarker = @"~offline\";
+    private static string OfflinePrefix(string volumeId) => OfflineMarker + volumeId + @"\";
+    private static string NormRoot(string root) => root.TrimEnd('\\') + @"\";
 
     public long Count()
     {
@@ -45,18 +63,20 @@ public sealed class FileIndex : IDisposable
             using var cmd = _db.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = """
-                INSERT INTO files(path, name, is_dir, mtime, gen) VALUES ($p,$n,$d,$m,$g)
-                ON CONFLICT(path) DO UPDATE SET name=excluded.name, is_dir=excluded.is_dir, mtime=excluded.mtime, gen=excluded.gen
-                WHERE name<>excluded.name OR mtime<>excluded.mtime OR gen<>excluded.gen
+                INSERT INTO files(path, name, is_dir, mtime, gen, volume) VALUES ($p,$n,$d,$m,$g,$v)
+                ON CONFLICT(path) DO UPDATE SET name=excluded.name, is_dir=excluded.is_dir, mtime=excluded.mtime, gen=excluded.gen, volume=excluded.volume
+                WHERE name<>excluded.name OR mtime<>excluded.mtime OR gen<>excluded.gen OR volume IS NOT excluded.volume
                 """;
             var p = cmd.Parameters.Add("$p", SqliteType.Text);
             var n = cmd.Parameters.Add("$n", SqliteType.Text);
             var d = cmd.Parameters.Add("$d", SqliteType.Integer);
             var m = cmd.Parameters.Add("$m", SqliteType.Integer);
             var g = cmd.Parameters.Add("$g", SqliteType.Integer);
+            var v = cmd.Parameters.Add("$v", SqliteType.Text);
             foreach (var f in items)
             {
                 p.Value = f.Path; n.Value = f.Name; d.Value = f.IsDirectory ? 1 : 0; m.Value = f.ModifiedTicks; g.Value = generation;
+                v.Value = (object?)f.VolumeId ?? DBNull.Value;
                 cmd.ExecuteNonQuery();
             }
             tx.Commit();
@@ -101,23 +121,100 @@ public sealed class FileIndex : IDisposable
             if (q.Length >= 3 && !q.Contains('"'))
             {
                 cmd.CommandText = """
-                    SELECT f.path, f.name, f.is_dir, f.mtime FROM files_fts
+                    SELECT f.path, f.name, f.is_dir, f.mtime, f.volume, v.label, v.root FROM files_fts
                     JOIN files f ON f.id = files_fts.rowid
+                    LEFT JOIN volumes v ON v.id = f.volume
                     WHERE files_fts MATCH $q LIMIT $l
                     """;
                 cmd.Parameters.AddWithValue("$q", "\"" + q + "\"");
             }
             else
             {
-                cmd.CommandText = "SELECT path, name, is_dir, mtime FROM files WHERE name LIKE $q ESCAPE '\\' LIMIT $l";
+                cmd.CommandText = """
+                    SELECT f.path, f.name, f.is_dir, f.mtime, f.volume, v.label, v.root FROM files f
+                    LEFT JOIN volumes v ON v.id = f.volume
+                    WHERE f.name LIKE $q ESCAPE '\' LIMIT $l
+                    """;
                 cmd.Parameters.AddWithValue("$q", EscapeLike(q) + "%");
             }
             cmd.Parameters.AddWithValue("$l", limit);
             var list = new List<IndexedFile>();
             using var r = cmd.ExecuteReader();
-            while (r.Read()) list.Add(new IndexedFile(r.GetString(0), r.GetString(1), r.GetInt64(2) == 1, r.GetInt64(3)));
+            while (r.Read())
+            {
+                var path = r.GetString(0);
+                var vol = r.IsDBNull(4) ? null : r.GetString(4);
+                var label = r.IsDBNull(5) ? null : r.GetString(5);
+                var offline = false;
+                if (vol is not null && path.StartsWith(OfflinePrefix(vol), StringComparison.OrdinalIgnoreCase))
+                {
+                    if (r.IsDBNull(6)) continue;
+                    path = NormRoot(r.GetString(6)) + path[OfflinePrefix(vol).Length..];
+                    offline = true;
+                }
+                list.Add(new IndexedFile(path, r.GetString(1), r.GetInt64(2) == 1, r.GetInt64(3), vol, label, offline));
+            }
             return list;
         }
+    }
+
+    public IReadOnlyList<VolumeRecord> GetVolumes()
+    {
+        lock (_gate)
+        {
+            using var cmd = _db.CreateCommand();
+            cmd.CommandText = "SELECT id, label, root, online FROM volumes";
+            var list = new List<VolumeRecord>();
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) list.Add(new VolumeRecord(r.GetString(0), r.GetString(1), r.GetString(2), r.GetInt64(3) == 1));
+            return list;
+        }
+    }
+
+    /// <summary>A unidade saiu: seus itens continuam pesquisaveis, mas sob um caminho virtual (nao dependem mais da letra).</summary>
+    public void SetVolumeOffline(string volumeId)
+    {
+        lock (_gate)
+        {
+            var vol = GetVolumes().FirstOrDefault(x => x.Id == volumeId);
+            if (vol is null) return;
+            var root = NormRoot(vol.Root);
+            using var tx = _db.BeginTransaction();
+            Run(tx, @"UPDATE files SET path = $off || substr(path, $len + 1) WHERE volume=$v AND path LIKE $like ESCAPE '\'",
+                ("$off", OfflinePrefix(volumeId)), ("$len", root.Length), ("$v", volumeId), ("$like", EscapeLike(root) + "%"));
+            Run(tx, "UPDATE volumes SET online=0 WHERE id=$v", ("$v", volumeId));
+            tx.Commit();
+        }
+    }
+
+    /// <summary>A unidade chegou em <paramref name="root"/> (a letra pode ser outra): traz os itens de volta para ela.</summary>
+    public void SetVolumeOnline(string volumeId, string root, string label)
+    {
+        lock (_gate)
+        {
+            root = NormRoot(root);
+            var off = OfflinePrefix(volumeId);
+            using var tx = _db.BeginTransaction();
+            // sobras de uma varredura cancelada fora do lugar certo, e itens de outros discos que ocupavam esta letra
+            Run(tx, @"DELETE FROM files WHERE volume=$v AND path NOT LIKE $offLike ESCAPE '\' AND path NOT LIKE $like ESCAPE '\'",
+                ("$v", volumeId), ("$offLike", EscapeLike(off) + "%"), ("$like", EscapeLike(root) + "%"));
+            Run(tx, @"DELETE FROM files WHERE path LIKE $like ESCAPE '\' AND (volume IS NULL OR volume<>$v)",
+                ("$like", EscapeLike(root) + "%"), ("$v", volumeId));
+            Run(tx, @"UPDATE files SET path = $root || substr(path, $len + 1) WHERE volume=$v AND path LIKE $offLike ESCAPE '\'",
+                ("$root", root), ("$len", off.Length), ("$v", volumeId), ("$offLike", EscapeLike(off) + "%"));
+            Run(tx, "INSERT OR REPLACE INTO volumes(id, label, root, online) VALUES ($v, $l, $r, 1)",
+                ("$v", volumeId), ("$l", label), ("$r", root));
+            tx.Commit();
+        }
+    }
+
+    private void Run(SqliteTransaction tx, string sql, params (string Name, object Value)[] args)
+    {
+        using var cmd = _db.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = sql;
+        foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value);
+        cmd.ExecuteNonQuery();
     }
 
     // padrao LIKE (com ESCAPE '\') para tudo abaixo de uma pasta: "<pasta escapada>\\%" -> separador literal + curinga

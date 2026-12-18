@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Text.Json;
 
 namespace Spot.Core.Files;
 
@@ -39,24 +38,22 @@ public sealed class WindowsVolumeSource : IVolumeSource
 }
 
 /// <summary>
-/// Acompanha as unidades externas: indexa ao conectar e para ao desconectar. Cada volume e lembrado pelo numero de serie
-/// (arquivo <c>volumes.json</c>), entao trocar a letra, ou outro disco assumir a letra, nao deixa itens velhos no indice.
+/// Acompanha as unidades externas: indexa ao conectar e, ao desconectar, mantem os itens pesquisaveis como "offline".
+/// Cada volume e lembrado pelo numero de serie (tabela <c>volumes</c> do indice), entao trocar a letra, ou outro disco
+/// assumir a letra, nao deixa itens fantasmas nem perde o que ja foi indexado.
 /// </summary>
 public sealed class ExternalDriveService : IDisposable
 {
     private readonly IVolumeSource _source;
     private readonly FileIndex _index;
     private readonly IndexService _indexer;
-    private readonly string _registryPath;
-    private readonly Dictionary<string, string> _known;      // volumeId -> raiz em que foi indexado por ultimo
     private readonly Dictionary<string, string> _active = new(); // volumeId -> raiz ativa agora
     private readonly object _gate = new();
     private Timer? _timer;
 
-    public ExternalDriveService(IVolumeSource source, FileIndex index, IndexService indexer, string registryPath)
+    public ExternalDriveService(IVolumeSource source, FileIndex index, IndexService indexer)
     {
-        _source = source; _index = index; _indexer = indexer; _registryPath = registryPath;
-        _known = Load(registryPath);
+        _source = source; _index = index; _indexer = indexer;
     }
 
     /// <summary>Faz a primeira checagem e passa a conferir a cada <paramref name="interval"/> (padrao 5 s).</summary>
@@ -72,57 +69,35 @@ public sealed class ExternalDriveService : IDisposable
         {
             IReadOnlyList<VolumeEntry> now;
             try { now = _source.List(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; }
-            var changed = false;
 
-            // saiu: para de observar e tira do indice (o item "offline" fica para uma proxima etapa)
+            // saiu agora: para de observar e passa os itens para offline
             foreach (var (id, root) in _active.ToList())
             {
                 if (now.Any(v => v.VolumeId == id && SameRoot(v.Root, root))) continue;
                 _indexer.RemoveRoot(root);
-                _index.Remove(root);
+                _index.SetVolumeOffline(id);
                 _active.Remove(id);
+            }
+
+            // ficou marcado como conectado com o app fechado: ja saiu, ou voltou com outra letra
+            foreach (var vol in _index.GetVolumes())
+            {
+                if (!vol.Online || _active.ContainsKey(vol.Id)) continue;
+                if (now.Any(v => v.VolumeId == vol.Id && SameRoot(v.Root, vol.Root))) continue;
+                _index.SetVolumeOffline(vol.Id);
             }
 
             foreach (var v in now)
             {
                 if (_active.ContainsKey(v.VolumeId)) continue;
-
-                // outro volume ocupava esta letra antes (app fechado no meio): descarta o que era dele
-                foreach (var (id, root) in _known.ToList())
-                    if (id != v.VolumeId && SameRoot(root, v.Root)) { _index.Remove(root); _known.Remove(id); changed = true; }
-                // este volume voltou com outra letra: os caminhos antigos nao valem mais
-                if (_known.TryGetValue(v.VolumeId, out var old) && !SameRoot(old, v.Root)) _index.Remove(old);
-
-                _known[v.VolumeId] = v.Root; changed = true;
+                _index.SetVolumeOnline(v.VolumeId, v.Root, v.Label);
                 _active[v.VolumeId] = v.Root;
-                _indexer.AddRoot(v.Root);
+                _indexer.AddRoot(v.Root, v.VolumeId);
             }
-
-            // lembrado mas fora agora (desconectado com o app fechado): nao deixa itens fantasmas
-            foreach (var (id, root) in _known.ToList())
-                if (!_active.ContainsKey(id)) { _index.Remove(root); _known.Remove(id); changed = true; }
-
-            if (changed) Save();
         }
     }
 
     private static bool SameRoot(string a, string b) => string.Equals(a.TrimEnd('\\'), b.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
-
-    private static Dictionary<string, string> Load(string path)
-    {
-        try { return JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path)) ?? new(); }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { return new(); }
-    }
-
-    private void Save()
-    {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(_registryPath))!);
-            File.WriteAllText(_registryPath, JsonSerializer.Serialize(_known));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-    }
 
     public void Dispose() => _timer?.Dispose();
 }

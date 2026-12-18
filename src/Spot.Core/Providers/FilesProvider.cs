@@ -22,6 +22,14 @@ public sealed class FilesProvider : IResultProvider
             ct.ThrowIfCancellationRequested();
             var s = TextMatcher.Score(query.Text, f.Name);
             if (s < 40) continue;
+            if (f.Offline)
+            {
+                // unidade desconectada: Enter copia o ultimo caminho conhecido; fica abaixo dos itens disponiveis
+                yield return new Result("file:" + f.Path, f.Name,
+                    $"{f.VolumeLabel ?? "Unidade externa"} (desconectada) · {Path.GetDirectoryName(f.Path)}",
+                    ResultGroup.Files, s - 15, ActionKind.CopyText, f.Path, IconHint: "cloudfile");
+                continue;
+            }
             // arquivos ficam um pouco abaixo de apps/configuracoes com a mesma correspondencia
             yield return new Result("file:" + f.Path, f.Name, Path.GetDirectoryName(f.Path), ResultGroup.Files,
                 s - 5, ActionKind.OpenPath, f.Path, IconHint: f.IsDirectory ? "folder" : "file");

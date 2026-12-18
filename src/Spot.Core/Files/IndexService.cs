@@ -16,7 +16,7 @@ public sealed class IndexService : IDisposable
     private readonly CancellationTokenSource _cts = new();
     private Timer? _rescan;
     private long _generation;
-    private sealed record RootState(CancellationTokenSource Cts)
+    private sealed record RootState(CancellationTokenSource Cts, string? VolumeId = null)
     {
         public FileSystemWatcher? Watcher { get; set; }
     }
@@ -54,7 +54,7 @@ public sealed class IndexService : IDisposable
             foreach (var (root, state) in snapshot)
             {
                 ct.ThrowIfCancellationRequested();
-                try { ScanRoot(root, gen, CancellationTokenSource.CreateLinkedTokenSource(ct, state.Cts.Token).Token); }
+                try { ScanRoot(root, gen, CancellationTokenSource.CreateLinkedTokenSource(ct, state.Cts.Token).Token, state.VolumeId); }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }   // so esta raiz foi removida
             }
         }
@@ -64,7 +64,7 @@ public sealed class IndexService : IDisposable
     }
 
     // a geracao usa o relogio (ticks) para ser sempre maior que a das varreduras de execucoes anteriores
-    private void ScanRoot(string root, long gen, CancellationToken ct)
+    private void ScanRoot(string root, long gen, CancellationToken ct, string? volumeId = null)
     {
         var generation = DateTime.UtcNow.Ticks + gen;
         var batch = new List<IndexedFile>(2000);
@@ -81,7 +81,7 @@ public sealed class IndexService : IDisposable
                 {
                     var isDir = (e.Attributes & FileAttributes.Directory) != 0;
                     if (isDir && _excludes.Contains(e.Name)) continue;
-                    batch.Add(new IndexedFile(e.FullName, e.Name, isDir, e.LastWriteTimeUtc.Ticks));
+                    batch.Add(new IndexedFile(e.FullName, e.Name, isDir, e.LastWriteTimeUtc.Ticks, volumeId));
                     if (isDir) pending.Push(e.FullName);
                 }
             }
@@ -123,19 +123,19 @@ public sealed class IndexService : IDisposable
     public IReadOnlyList<string> Roots { get { lock (_rootsGate) return _roots.Keys.ToList(); } }
 
     /// <summary>Passa a indexar uma raiz nova (ex.: unidade que acabou de ser conectada): varredura em segundo plano e watcher.</summary>
-    public void AddRoot(string root)
+    public void AddRoot(string root, string? volumeId = null)
     {
         root = Path.GetFullPath(root);
         RootState state;
         lock (_rootsGate)
         {
             if (_roots.ContainsKey(root) || _cts.IsCancellationRequested) return;
-            state = new RootState(CancellationTokenSource.CreateLinkedTokenSource(_cts.Token));
+            state = new RootState(CancellationTokenSource.CreateLinkedTokenSource(_cts.Token), volumeId);
             _roots[root] = state;
         }
         var t = new Thread(() =>
         {
-            try { ScanRoot(root, Interlocked.Increment(ref _generation), state.Cts.Token); }
+            try { ScanRoot(root, Interlocked.Increment(ref _generation), state.Cts.Token, volumeId); }
             catch (OperationCanceledException) { return; }
             if (!state.Cts.IsCancellationRequested) StartWatcher(root, state);
             ScanCompleted?.Invoke();
@@ -164,9 +164,16 @@ public sealed class IndexService : IDisposable
             if (IsExcluded(path)) return;
             FileSystemInfo i = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
             if (!i.Exists) return;
-            _index.Upsert(new[] { new IndexedFile(i.FullName, i.Name, i is DirectoryInfo, i.LastWriteTimeUtc.Ticks) }, DateTime.UtcNow.Ticks);
+            _index.Upsert(new[] { new IndexedFile(i.FullName, i.Name, i is DirectoryInfo, i.LastWriteTimeUtc.Ticks, VolumeOf(i.FullName)) }, DateTime.UtcNow.Ticks);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    private string? VolumeOf(string path)
+    {
+        lock (_rootsGate)
+            return _roots.FirstOrDefault(kv => kv.Value.VolumeId is not null
+                && path.StartsWith(kv.Key, StringComparison.OrdinalIgnoreCase)).Value?.VolumeId;
     }
 
     private bool IsExcluded(string path) =>

@@ -32,8 +32,9 @@ O pacote é assinado com um certificado autoassinado (publicado junto na release
 ### Unidades externas
 
 Pendrives e discos externos são indexados enquanto estiverem conectados (`indexExternalDrives`, ligado por padrão; use `false` para desligar).
-O Spot confere as unidades a cada 5 s, varre a nova em segundo plano e remove os itens dela do índice ao desconectar. Cada volume é
-reconhecido pelo número de série (`%LOCALAPPDATA%\Spot\volumes.json`), então mudar a letra da unidade não deixa resultados antigos.
+O Spot confere as unidades a cada 5 s e varre a nova em segundo plano. Ao desconectar, os arquivos continuam na busca como
+resultados **offline** ("NOME (desconectada)", abaixo dos disponíveis); Enter copia o último caminho conhecido. Cada volume é
+reconhecido pelo número de série, então mudar a letra da unidade não deixa resultados antigos nem perde o que já foi indexado.
 
 ## Desenvolvimento
 
