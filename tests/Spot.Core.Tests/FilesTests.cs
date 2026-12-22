@@ -67,6 +67,19 @@ public sealed class FilesTests : IDisposable
     }
 
     [Fact]
+    public void WatcherEventOnTheRootItselfKeepsTheIndex()
+    {
+        var indexer = new IndexService(_index, new[] { _dir });
+        indexer.ScanAll(CancellationToken.None);
+        var before = _index.Count();
+        indexer.Forget(_dir);                                       // renomeacao sem o nome antigo
+        indexer.Forget(_dir.ToUpperInvariant() + Path.DirectorySeparatorChar);
+        Assert.Equal(before, _index.Count());
+        indexer.Forget(Path.Combine(_dir, "docs", "notas.txt"));    // itens abaixo da raiz continuam sendo removidos
+        Assert.Equal(before - 1, _index.Count());
+    }
+
+    [Fact]
     public void RescanKeepsSearchIndexConsistent()
     {
         Scan();

@@ -158,10 +158,20 @@ public sealed class IndexService : IDisposable
         }
     }
 
-    // pastas ignoradas (AppData, node_modules...) apagam temporarios o tempo todo: nada delas esta no indice
-    private void Forget(string path)
+    // Um evento do watcher nunca apaga uma raiz inteira: quando o Windows entrega o nome novo de uma renomeacao sem o
+    // antigo, o .NET informa o caminho antigo vazio, ou seja, a propria raiz. Quem tira uma raiz do indice e a varredura
+    // ou a desconexao da unidade. Pastas ignoradas (AppData, node_modules...) apagam temporarios o tempo todo e nada
+    // delas esta no indice.
+    internal void Forget(string path)
     {
-        if (!IsExcluded(Path.GetDirectoryName(path) ?? path)) _index.Remove(path);
+        if (IsRoot(path) || IsExcluded(Path.GetDirectoryName(path) ?? path)) return;
+        _index.Remove(path);
+    }
+
+    private bool IsRoot(string path)
+    {
+        var p = path.TrimEnd('\\');
+        lock (_rootsGate) return _roots.Keys.Any(r => r.TrimEnd('\\').Equals(p, StringComparison.OrdinalIgnoreCase));
     }
 
     private void Touch(string path)
