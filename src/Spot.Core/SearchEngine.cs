@@ -33,7 +33,8 @@ public sealed class SearchEngine
         if (query.Text.Length == 0 && query.Prefix is null) return Array.Empty<Result>();
 
         var targets = _providers.Where(p => p.Prefix == query.Prefix).ToList();
-        var tasks = targets.Select(p => RunProviderAsync(p, query, ct)).ToList();
+        // os provedores locais sao sincronos (SQLite, varreduras em memoria): Task.Run tira isso da thread da interface
+        var tasks = targets.Select(p => Task.Run(() => RunProviderAsync(p, query, ct))).ToList();
         var lists = await Task.WhenAll(tasks).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
 

@@ -18,13 +18,16 @@ public sealed class FileIndex : IDisposable
 {
     private readonly SqliteConnection _db;
     private readonly object _gate = new();
+    // a busca le por uma conexao propria: no modo WAL ela nao espera o indexador terminar de gravar
+    private readonly SqliteConnection _reader;
+    private readonly object _readGate;
 
     public FileIndex(string path)
     {
         if (path != ":memory:") Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         _db = new SqliteConnection($"Data Source={path}");
         _db.Open();
-        Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
+        Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=67108864;");
         Exec("""
             CREATE TABLE IF NOT EXISTS files(
                 id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
@@ -34,7 +37,8 @@ public sealed class FileIndex : IDisposable
                 INSERT INTO files_fts(rowid, name) VALUES (new.id, new.name); END;
             CREATE TRIGGER IF NOT EXISTS files_ad AFTER DELETE ON files BEGIN
                 INSERT INTO files_fts(files_fts, rowid, name) VALUES ('delete', old.id, old.name); END;
-            CREATE TRIGGER IF NOT EXISTS files_au AFTER UPDATE ON files BEGIN
+            DROP TRIGGER IF EXISTS files_au;
+            CREATE TRIGGER files_au AFTER UPDATE OF name ON files WHEN old.name <> new.name BEGIN
                 INSERT INTO files_fts(files_fts, rowid, name) VALUES ('delete', old.id, old.name);
                 INSERT INTO files_fts(rowid, name) VALUES (new.id, new.name); END;
             CREATE TABLE IF NOT EXISTS volumes(
@@ -46,6 +50,23 @@ public sealed class FileIndex : IDisposable
         if (Scalar("SELECT COUNT(*) FROM pragma_table_info('volumes') WHERE name='removable'") is 0L)
             Exec("ALTER TABLE volumes ADD COLUMN removable INTEGER NOT NULL DEFAULT 1; ALTER TABLE volumes ADD COLUMN offline_since INTEGER NOT NULL DEFAULT 0;");
         Exec("CREATE INDEX IF NOT EXISTS files_volume ON files(volume)");
+
+        if (path == ":memory:") { _reader = _db; _readGate = _gate; }
+        else
+        {
+            _reader = new SqliteConnection($"Data Source={path}");
+            _reader.Open();
+            _readGate = new object();
+        }
+    }
+
+    /// <summary>
+    /// Indice por caminho sem diferenciar maiusculas, usado para apagar uma pasta sem ler a tabela inteira.
+    /// Em bancos grandes a criacao leva alguns segundos, por isso fica fora do construtor (roda junto com a varredura).
+    /// </summary>
+    public void EnsureIndexes()
+    {
+        lock (_gate) Exec("CREATE INDEX IF NOT EXISTS files_path_nocase ON files(path COLLATE NOCASE)");
     }
 
     // itens de uma unidade desconectada ficam sob "~offline\<id>\<relativo>", fora de qualquer letra de unidade
@@ -89,29 +110,27 @@ public sealed class FileIndex : IDisposable
 
     public void Remove(string path)
     {
-        lock (_gate)
-        {
-            using var cmd = _db.CreateCommand();
-            // remove o item e, se for pasta, tudo abaixo dela
-            cmd.CommandText = "DELETE FROM files WHERE path=$p OR path LIKE $like ESCAPE '\\'";
-            cmd.Parameters.AddWithValue("$p", path);
-            cmd.Parameters.AddWithValue("$like", ChildrenPattern(path));
-            cmd.ExecuteNonQuery();
-        }
+        // remove o item e, se for pasta, tudo abaixo dela
+        lock (_gate) DeleteSelfAndChildren(path, long.MaxValue);
     }
 
     /// <summary>Apaga o que existe sob <paramref name="root"/> e nao foi visto na geracao atual (arquivos removidos).</summary>
     public int RemoveStale(string root, long generation)
     {
-        lock (_gate)
-        {
-            using var cmd = _db.CreateCommand();
-            cmd.CommandText = "DELETE FROM files WHERE gen < $g AND (path=$r OR path LIKE $like ESCAPE '\\')";
-            cmd.Parameters.AddWithValue("$g", generation);
-            cmd.Parameters.AddWithValue("$r", root);
-            cmd.Parameters.AddWithValue("$like", ChildrenPattern(root));
-            return cmd.ExecuteNonQuery();
-        }
+        lock (_gate) return DeleteSelfAndChildren(root, generation);
+    }
+
+    // o proprio caminho e a faixa de tudo abaixo dele, em duas instrucoes: comparar por faixa (e nao com LIKE) usa o indice,
+    // mas o SQLite do app le a tabela inteira se as duas condicoes forem unidas por OR
+    private int DeleteSelfAndChildren(string path, long olderThan)
+    {
+        var dir = path.TrimEnd('\\');
+        using var tx = _db.BeginTransaction();
+        var count = Run(tx, "DELETE FROM files WHERE path = $p COLLATE NOCASE AND gen < $g", ("$p", path), ("$g", olderThan));
+        count += Run(tx, "DELETE FROM files WHERE path >= $lo COLLATE NOCASE AND path < $hi COLLATE NOCASE AND gen < $g",
+            ("$lo", dir + @"\"), ("$hi", dir + "]"), ("$g", olderThan));   // ']' vem logo depois de '\'
+        tx.Commit();
+        return count;
     }
 
     /// <summary>Busca por nome. 3+ caracteres usa FTS5 trigram; menos que isso, prefixo.</summary>
@@ -119,9 +138,9 @@ public sealed class FileIndex : IDisposable
     {
         var q = text.Trim();
         if (q.Length == 0) return Array.Empty<IndexedFile>();
-        lock (_gate)
+        lock (_readGate)
         {
-            using var cmd = _db.CreateCommand();
+            using var cmd = _reader.CreateCommand();
             if (q.Length >= 3 && !q.Contains('"'))
             {
                 cmd.CommandText = """
@@ -245,22 +264,23 @@ public sealed class FileIndex : IDisposable
         }
     }
 
-    private void Run(SqliteTransaction tx, string sql, params (string Name, object Value)[] args)
+    private int Run(SqliteTransaction tx, string sql, params (string Name, object Value)[] args)
     {
         using var cmd = _db.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = sql;
         foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value);
-        cmd.ExecuteNonQuery();
+        return cmd.ExecuteNonQuery();
     }
-
-    // padrao LIKE (com ESCAPE '\') para tudo abaixo de uma pasta: "<pasta escapada>\\%" -> separador literal + curinga
-    private static string ChildrenPattern(string dir) => EscapeLike(dir.TrimEnd('\\')) + @"\\" + "%";
 
     private static string EscapeLike(string s) => s.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
 
     private void Exec(string sql) { using var c = _db.CreateCommand(); c.CommandText = sql; c.ExecuteNonQuery(); }
     private object Scalar(string sql) { using var c = _db.CreateCommand(); c.CommandText = sql; return c.ExecuteScalar()!; }
 
-    public void Dispose() => _db.Dispose();
+    public void Dispose()
+    {
+        if (!ReferenceEquals(_reader, _db)) _reader.Dispose();
+        _db.Dispose();
+    }
 }
