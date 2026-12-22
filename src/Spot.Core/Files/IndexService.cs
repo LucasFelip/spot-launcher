@@ -48,6 +48,7 @@ public sealed class IndexService : IDisposable
         Scanning = true;
         try
         {
+            _index.EnsureIndexes();
             var gen = ++_generation;
             KeyValuePair<string, RootState>[] snapshot;
             lock (_rootsGate) snapshot = _roots.ToArray();
@@ -107,8 +108,8 @@ public sealed class IndexService : IDisposable
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite };
             w.Created += (_, e) => Touch(e.FullPath);
             w.Changed += (_, e) => Touch(e.FullPath);
-            w.Deleted += (_, e) => _index.Remove(e.FullPath);
-            w.Renamed += (_, e) => { _index.Remove(e.OldFullPath); Touch(e.FullPath); };
+            w.Deleted += (_, e) => Forget(e.FullPath);
+            w.Renamed += (_, e) => { Forget(e.OldFullPath); Touch(e.FullPath); };
             w.EnableRaisingEvents = true;
             lock (_rootsGate)
             {
@@ -157,6 +158,12 @@ public sealed class IndexService : IDisposable
         }
     }
 
+    // pastas ignoradas (AppData, node_modules...) apagam temporarios o tempo todo: nada delas esta no indice
+    private void Forget(string path)
+    {
+        if (!IsExcluded(Path.GetDirectoryName(path) ?? path)) _index.Remove(path);
+    }
+
     private void Touch(string path)
     {
         try
@@ -176,8 +183,14 @@ public sealed class IndexService : IDisposable
                 && path.StartsWith(kv.Key, StringComparison.OrdinalIgnoreCase)).Value?.VolumeId;
     }
 
-    private bool IsExcluded(string path) =>
-        path.Split(Path.DirectorySeparatorChar).Any(seg => _excludes.Contains(seg));
+    // so vale o trecho abaixo da raiz, como na varredura: uma raiz dentro de "AppData" continua sendo observada
+    private bool IsExcluded(string path)
+    {
+        string? root;
+        lock (_rootsGate)
+            root = _roots.Keys.FirstOrDefault(r => path.StartsWith(r, StringComparison.OrdinalIgnoreCase));
+        return path[(root?.Length ?? 0)..].Split(Path.DirectorySeparatorChar).Any(seg => _excludes.Contains(seg));
+    }
 
     public void Dispose()
     {

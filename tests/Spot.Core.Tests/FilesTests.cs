@@ -57,6 +57,49 @@ public sealed class FilesTests : IDisposable
     }
 
     [Fact]
+    public void RemoveFolderIgnoresCaseAndKeepsSiblingsWithSamePrefix()
+    {
+        Directory.CreateDirectory(Path.Combine(_dir, "docs2"));
+        File.WriteAllText(Path.Combine(_dir, "docs2", "notas2.txt"), "x");
+        Scan();
+        _index.Remove(Path.Combine(_dir, "DOCS"));
+        Assert.Equal("notas2.txt", Assert.Single(_index.Search("notas")).Name);
+    }
+
+    [Fact]
+    public void RescanKeepsSearchIndexConsistent()
+    {
+        Scan();
+        Thread.Sleep(5);
+        Scan();
+        Assert.Single(_index.Search("notas"));
+    }
+
+    [Fact]
+    public async Task ProvidersRunOutsideTheCallerThread()
+    {
+        var probe = new ThreadProbe();
+        var caller = Environment.CurrentManagedThreadId;
+        var search = new SearchEngine(new IResultProvider[] { probe }, new InMemoryUsageStore()).SearchAsync("x", default);
+        await search;
+        Assert.NotEqual(caller, probe.Thread);
+    }
+
+    private sealed class ThreadProbe : IResultProvider
+    {
+        public int Thread;
+        public string Id => "probe";
+        public string? Prefix => null;
+        public TimeSpan Budget => TimeSpan.FromSeconds(5);
+        public async IAsyncEnumerable<Result> QueryAsync(Query query, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            Thread = Environment.CurrentManagedThreadId;
+            await Task.CompletedTask;
+            yield break;
+        }
+    }
+
+    [Fact]
     public async Task ProviderReturnsOpenPathResults()
     {
         Scan();
