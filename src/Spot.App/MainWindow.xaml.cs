@@ -285,7 +285,7 @@ public sealed partial class MainWindow : Window
     {
         if (ResultsList.SelectedItem is not ResultItem item) return;
         var r = item.Result;
-        if (r.Action is ActionKind.OpenPath or ActionKind.CopyText)
+        if (r.Action is ActionKind.OpenPath or ActionKind.CopyText || r.Address != AddressMatch.None)
         {
             ActionExecutor.CopyText(r.Target);
             item.Subtitle = "Copiado";

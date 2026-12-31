@@ -19,6 +19,9 @@ public enum ActionKind
 /// <summary>Shell de um comando de terminal (RF-24): prefixos ">" PowerShell, "cmd>" cmd, "wsl>" WSL.</summary>
 public enum TerminalShell { PowerShell = 0, Cmd = 1, Wsl = 2 }
 
+/// <summary>RF-25: o resultado abre um endereco digitado; Explicit = com http://, https:// ou www.</summary>
+public enum AddressMatch { None, Domain, Explicit }
+
 public sealed record Query(string Raw, string Text, string? Prefix);
 
 public sealed record Result(
@@ -33,7 +36,9 @@ public sealed record Result(
     bool AlwaysLast = false,
     bool IsInline = false,
     string? IconHint = null,
-    TerminalShell? Shell = null);
+    TerminalShell? Shell = null,
+    AddressMatch Address = AddressMatch.None,
+    string? SecondaryTarget = null);   // Ctrl+Enter
 
 public interface IResultProvider
 {

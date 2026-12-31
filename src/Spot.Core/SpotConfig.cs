@@ -5,7 +5,10 @@ namespace Spot.Core;
 /// <summary>%LOCALAPPDATA%\Spot\config.json: registro do app no Entra ID, prefixos de shell e pastas indexadas.</summary>
 public sealed class SpotConfig
 {
+    public const string DefaultSearchUrl = "https://www.bing.com/search?q={texto}";
+
     public M365Section M365 { get; set; } = new();
+    public WebSection Web { get; set; } = new();
     public PrefixSection TerminalPrefixes { get; set; } = new();
     public List<string> IndexRoots { get; set; } = new();
     public List<string> IndexExcludes { get; set; } = new();
@@ -21,6 +24,12 @@ public sealed class SpotConfig
     public int OfflineRetentionDays { get; set; }
     /// <summary>Mostra na busca os arquivos de unidades desconectadas.</summary>
     public bool ShowOfflineResults { get; set; } = true;
+
+    public sealed class WebSection
+    {
+        /// <summary>Buscador: URL https com {texto} no lugar do termo.</summary>
+        public string SearchUrl { get; set; } = DefaultSearchUrl;
+    }
 
     public sealed class M365Section
     {
@@ -47,6 +56,7 @@ public sealed class SpotConfig
 
         if (cfg.OfflineRetentionDays < 0) cfg.OfflineRetentionDays = 0;
         cfg.IgnoredVolumes ??= new();
+        cfg.Web ??= new();
 
         var p = cfg.TerminalPrefixes;
         if (string.IsNullOrWhiteSpace(p.PowerShell)) p.PowerShell = ">";
@@ -55,6 +65,15 @@ public sealed class SpotConfig
         if (new[] { p.PowerShell, p.Cmd, p.Wsl }.Distinct(StringComparer.OrdinalIgnoreCase).Count() < 3)
             cfg.TerminalPrefixes = new PrefixSection();
         return cfg;
+    }
+
+    /// <summary>Endereco de busca para o texto; um modelo invalido vale como o padrao.</summary>
+    public string SearchUrlFor(string text)
+    {
+        var template = Web.SearchUrl;
+        if (template is null || !template.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || !template.Contains("{texto}"))
+            template = DefaultSearchUrl;
+        return template.Replace("{texto}", Uri.EscapeDataString(text));
     }
 
     /// <summary>Cria um config.json de exemplo se ainda nao existir.</summary>

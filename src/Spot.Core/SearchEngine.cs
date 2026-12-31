@@ -48,10 +48,29 @@ public sealed class SearchEngine
         var normal = scored.Where(s => !s.Result.AlwaysLast)
             .OrderByDescending(s => s.Total)
             .ThenBy(s => (int)s.Result.Group)
-            .Select(s => s.Result);
+            .Select(s => s.Result)
+            .ToList();
         var last = scored.Where(s => s.Result.AlwaysLast).Select(s => s.Result).ToList();
+        var head = TakeAddress(normal, nq);
 
-        return normal.Take(MaxResults - last.Count).Concat(last).ToList();
+        return head.Concat(normal.Take(MaxResults - last.Count - head.Count)).Concat(last).ToList();
+    }
+
+    // RF-25: o endereco vai para o topo; app ou arquivo com exatamente esse nome fica na frente dele,
+    // a menos que o texto tenha http://, https:// ou www.
+    private static List<Result> TakeAddress(List<Result> results, string nq)
+    {
+        var head = new List<Result>();
+        if (results.FirstOrDefault(r => r.Address != AddressMatch.None) is not { } address) return head;
+        results.Remove(address);
+        if (address.Address == AddressMatch.Domain && results.FirstOrDefault(r =>
+                r.Group is ResultGroup.Apps or ResultGroup.Files && TextMatcher.Normalize(r.Title) == nq) is { } sameName)
+        {
+            results.Remove(sameName);
+            head.Add(sameName);
+        }
+        head.Add(address);
+        return head;
     }
 
     public void RecordOpened(string rawQuery, Result result) =>
