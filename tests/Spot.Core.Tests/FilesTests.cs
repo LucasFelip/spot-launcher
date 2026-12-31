@@ -89,12 +89,19 @@ public sealed class FilesTests : IDisposable
     }
 
     [Fact]
-    public async Task ProvidersRunOutsideTheCallerThread()
+    public void ProvidersRunOutsideTheCallerThread()
     {
         var probe = new ThreadProbe();
-        var caller = Environment.CurrentManagedThreadId;
-        var search = new SearchEngine(new IResultProvider[] { probe }, new InMemoryUsageStore()).SearchAsync("x", default);
-        await search;
+        var caller = 0;
+        // Thread dedicada, como a da interface: uma thread do pool ficaria livre no await e poderia rodar o provedor.
+        var thread = new Thread(() =>
+        {
+            caller = Environment.CurrentManagedThreadId;
+            new SearchEngine(new IResultProvider[] { probe }, new InMemoryUsageStore()).SearchAsync("x", default).GetAwaiter().GetResult();
+        });
+        thread.Start();
+        thread.Join();
+        Assert.NotEqual(0, probe.Thread);
         Assert.NotEqual(caller, probe.Thread);
     }
 
