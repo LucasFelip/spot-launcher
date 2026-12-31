@@ -48,6 +48,7 @@ public sealed partial class ResultItem : ObservableObject
         "openwith" => "\uE7AC",
         "copy" => "\uE8C8",
         "pin" => "\uE718",
+        "url" => "\uE774",
         _ => "",
     };
 

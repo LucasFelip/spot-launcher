@@ -59,7 +59,7 @@ public partial class App : Microsoft.UI.Xaml.Application
             {
                 _apps, new SettingsProvider(), new CalculatorProvider(),
                 new ConversionProvider(new PtaxRateSource(Path.Combine(data, "ptax-cache.json"))),
-                new FilesProvider(_fileIndex, config.ShowOfflineResults), new SystemCommandsProvider(), new WebSearchProvider(),
+                new FilesProvider(_fileIndex, config.ShowOfflineResults), new SystemCommandsProvider(), new WebSearchProvider(config),
                 new ClipboardProvider(_store),
                 graph,
                 new TerminalProvider(_store, TerminalShell.PowerShell, config.TerminalPrefixes.PowerShell),

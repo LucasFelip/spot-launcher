@@ -34,7 +34,8 @@ internal static class ActionExecutor
                 break;
 
             case ActionKind.OpenUri:
-                Process.Start(new ProcessStartInfo(r.Target) { UseShellExecute = true });
+                var uri = secondary && r.SecondaryTarget is { } other ? other : r.Target;   // RF-25: Ctrl+Enter pesquisa
+                Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
                 break;
 
             case ActionKind.CopyText:

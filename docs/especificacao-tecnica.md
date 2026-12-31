@@ -32,7 +32,7 @@ O Spot (nome provisório) é um launcher pessoal para Windows 11, construído em
 
 ## Requisitos funcionais
 
-A versão 1 tem 24 requisitos em seis grupos. A coluna Fase diz em qual etapa do roadmap cada um entra.
+A versão 1 tem 25 requisitos em seis grupos. A coluna Fase diz em qual etapa do roadmap cada um entra.
 
 | ID | Requisito | Fase |
 | --- | --- | --- |
@@ -60,6 +60,7 @@ A versão 1 tem 24 requisitos em seis grupos. A coluna Fase diz em qual etapa do
 | RF-17 | Histórico da área de transferência com busca (prefixo "cb ") | 2 |
 | RF-18 | Busca na web pelo texto digitado, como último resultado sempre disponível | 1 |
 | RF-19 | Comandos de sistema: bloquear, suspender, reiniciar, desligar, esvaziar lixeira (com confirmação nos destrutivos) | 1 |
+| RF-25 | Reconhece endereços digitados ("youtube.com") e os abre direto no navegador padrão | 1 |
 | **Terminal** |  |  |
 | RF-20 | Prefixo ">" roda o texto como comando no shell padrão (PowerShell 7, senão Windows PowerShell) | 2 |
 | RF-21 | A saída aparece em tempo real num painel dentro da janela, com cores ANSI | 2 |
@@ -216,6 +217,10 @@ Decisão: índice próprio, limitado às pastas configuradas, em SQLite com FTS5
 - **Conversões:** unidades por tabela local; moeda pela API de câmbio PTAX do Banco Central (Olinda), com cache diário e aviso de data da cotação.
 - **Área de transferência:** `AddClipboardFormatListener` (Win32), guardando até 200 itens de texto no SQLite. Ignora conteúdo marcado pelos gerenciadores de senha com o formato `ExcludeClipboardContentFromMonitorProcessing`.
 - **Comandos de sistema:** `LockWorkStation`, `SetSuspendState`, `ExitWindowsEx`, `SHEmptyRecycleBin`; os destrutivos pedem confirmação com Enter.
+
+### Endereços (WebSearchProvider)
+
+Decide localmente se o texto é um endereço; a busca na web continua como último item. Regras, casos de teste e critérios de aceite em [spec-enderecos-e-busca.md](spec-enderecos-e-busca.md).
 
 ### Terminal (TerminalProvider)
 

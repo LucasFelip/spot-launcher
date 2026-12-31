@@ -1,7 +1,7 @@
 # Spot
 
 Launcher pessoal para Windows 11 (WinUI 3 / .NET 10). Abre com a tecla Win (ou Alt+Space) e busca apps, configurações,
-arquivos (inclusive em pendrives e HDs/SSDs externos conectados), OneDrive/SharePoint/Teams, calculadora, conversões, histórico da área de transferência e roda comandos
+arquivos (inclusive em pendrives e HDs/SSDs externos conectados), OneDrive/SharePoint/Teams, calculadora, conversões, histórico da área de transferência abre endereços digitados no navegador e roda comandos
 (PowerShell, `cmd>` e `wsl>`) num painel embutido.
 
 A especificação está em [`docs/especificacao-tecnica.md`](docs/especificacao-tecnica.md).
@@ -28,6 +28,15 @@ O pacote é assinado com um certificado autoassinado (publicado junto na release
 
 `%LOCALAPPDATA%\Spot\config.json` (criado na primeira execução): prefixos de terminal, pastas indexadas e o registro do app no Entra ID
 (`m365.clientId` / `m365.tenantId`) para a busca no Microsoft 365. Sem `clientId`, o M365 fica desligado.
+
+### Endereços e busca na web
+
+Um texto como `youtube.com`, `localhost:4200` ou `github.com/usuario` abre direto no navegador; Ctrl+Enter pesquisa o texto
+em vez de abrir. O buscador padrão é o Bing e pode ser trocado:
+
+```json
+{ "web": { "searchUrl": "https://www.google.com/search?q={texto}" } }
+```
 
 ### Unidades externas
 

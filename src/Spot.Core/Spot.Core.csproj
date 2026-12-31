@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Data\settings.json" LogicalName="settings.json" />
+    <EmbeddedResource Include="Data\tlds-alpha-by-domain.txt" LogicalName="tlds.txt" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
